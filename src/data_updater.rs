@@ -5,6 +5,7 @@ use std::io::BufReader;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use anyhow::format_err;
 use async_trait::async_trait;
 use tokio::fs::File;
 use tokio::sync::RwLock;
@@ -42,7 +43,8 @@ pub enum NetworkMethod {
 #[async_trait::async_trait]
 pub trait DataUpdaterMethods {
     type Data: Hash;
-    async fn data(&self) -> Arc<RwLock<Self::Data>>;
+    async fn initialise_data(&mut self) -> anyhow::Result<()>;
+    fn data(&self) -> anyhow::Result<Arc<RwLock<Self::Data>>>;
     fn start(self) -> JoinHandle<()>;
 }
 
@@ -106,15 +108,20 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
 {
     type Data = T;
 
-    async fn data(&self) -> Arc<RwLock<Self::Data>> {
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
-        while self.data.is_none() {
-            interval.tick().await;
+    async fn initialise_data(&mut self) -> anyhow::Result<()> {
+        if self.data.is_some() {
+            return Err(format_err!("Already initialised, use start() function."))
         }
 
+        let data = self.mode.fetch_data().await?;
+        self.data = Some(Arc::new(RwLock::new(data)));
+        Ok(())
+    }
+
+    fn data(&self) -> anyhow::Result<Arc<RwLock<Self::Data>>> {
         match &self.data {
-            Some(data) => data.clone(),
-            None => unreachable!("Data should have arrived first"),
+            Some(data) => Ok(data.clone()),
+            None => Err(format_err!("Data not initialised, use initialise_data() function first.")),
         }
     }
 
@@ -125,28 +132,7 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
 
             loop {
                 interval.tick().await;
-                let response = match manager.mode.send_request().await {
-                    Ok(r) => r,
-                    Err(err) => {
-                        error!("{err}");
-                        continue;
-                    }
-                };
-
-                if !response.status().is_success() {
-                    error!("Unsuccessful request: {}", response.status());
-                    continue;
-                }
-
-                let data = match response.bytes().await {
-                    Ok(b) => b,
-                    Err(err) => {
-                        error!("{err}");
-                        continue;
-                    }
-                };
-
-                let data: Self::Data = match serde_json::from_slice(&data) {
+                let data: Self::Data = match manager.mode.fetch_data().await {
                     Ok(d) => d,
                     Err(err) => {
                         error!("{err}");
@@ -164,15 +150,20 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
 impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods for DataUpdater<LocalFile, T> {
     type Data = T;
 
-    async fn data(&self) -> Arc<RwLock<Self::Data>> {
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
-        while self.data.is_none() {
-            interval.tick().await;
+    async fn initialise_data(&mut self) -> anyhow::Result<()> {
+        if self.data.is_some() {
+            return Err(format_err!("Already initialised, use start() function."))
         }
 
+        let data = self.mode.fetch_data().await?;
+        self.data = Some(Arc::new(RwLock::new(data)));
+        Ok(())
+    }
+
+    fn data(&self) -> anyhow::Result<Arc<RwLock<Self::Data>>> {
         match &self.data {
-            Some(data) => data.clone(),
-            None => unreachable!("Data should have arrived first"),
+            Some(data) => Ok(data.clone()),
+            None => Err(format_err!("Data not initialised, use initialise_data() function first.")),
         }
     }
 
@@ -220,10 +211,28 @@ impl Network {
         }
         .map_err(|err| err.into())
     }
+
+    async fn fetch_data<T: DeserializeOwned>(&self) -> anyhow::Result<T> {
+        let response = self.send_request().await?;
+
+        if !response.status().is_success() {
+            return Err(format_err!("Unsuccessful request: {}", response.status()));
+        }
+
+        let data = response.bytes().await?;
+
+        serde_json::from_slice(&data).map_err(|err| err.into())
+    }
 }
 
 impl LocalFile {
     async fn get_file(&self) -> anyhow::Result<File> {
         File::open(self.0.as_path()).await.map_err(|err| err.into())
+    }
+
+    async fn fetch_data<T: DeserializeOwned>(&self) -> anyhow::Result<T> {
+        let file = self.get_file().await?;
+        let buf = BufReader::new(file.into_std().await);
+        serde_json::from_reader(buf).map_err(|err| err.into())
     }
 }
