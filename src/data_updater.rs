@@ -5,6 +5,7 @@ use std::io::BufReader;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use async_trait::async_trait;
 use tokio::fs::File;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
@@ -17,7 +18,7 @@ use reqwest::{Client, Response};
 pub struct DataUpdater<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> {
     mode: Mode,
     check_interval: Duration,
-    data: Arc<RwLock<Option<T>>>,
+    data: Option<Arc<RwLock<T>>>,
 }
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
@@ -38,9 +39,10 @@ pub enum NetworkMethod {
     DELETE,
 }
 
+#[async_trait::async_trait]
 pub trait DataUpdaterMethods {
     type Data: Hash;
-    fn data(&self) -> Arc<RwLock<Option<Self::Data>>>;
+    async fn data(&self) -> Arc<RwLock<Self::Data>>;
     fn start(self) -> JoinHandle<()>;
 }
 
@@ -55,7 +57,7 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Network, T>
                 method,
             },
             check_interval: Duration::from_mins(1),
-            data: Arc::new(RwLock::new(None)),
+            data: None,
         }
     }
 }
@@ -64,35 +66,33 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<LocalFile, 
         Self {
             mode: LocalFile(path),
             check_interval: Duration::from_mins(1),
-            data: Arc::new(RwLock::new(None)),
+            data: None,
         }
     }
 }
 
 impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T> {
-    async fn update_data_on_change(&self, data: T) {
-        let lock = self.data.read().await;
-        match &*lock {
-            Some(item) => {
+    async fn update_data_on_change(&mut self, data: T) {
+        match &self.data {
+            Some(current) => {
+                let lock = current.read().await;
                 let mut hasher = DefaultHasher::default();
-                item.hash(&mut hasher);
+                lock.hash(&mut hasher);
                 let existing_hash = hasher.finish();
+                drop(lock);
 
                 let mut hasher = DefaultHasher::default();
                 data.hash(&mut hasher);
                 let new_hash = hasher.finish();
 
                 if existing_hash != new_hash {
-                    drop(lock);
-                    let mut lock = self.data.write().await;
-                    *lock = Some(data);
+                    let mut lock = current.write().await;
+                    *lock = data;
                     info!("Task data successfully updated!");
                 }
             }
             None => {
-                drop(lock);
-                let mut lock = self.data.write().await;
-                *lock = Some(data);
+                self.data = Some(Arc::new(RwLock::new(data)));
                 info!("Task data successfully added!");
             }
         }
@@ -100,18 +100,27 @@ impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode,
 }
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
+#[async_trait::async_trait]
 impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
     for DataUpdater<Network, T>
 {
     type Data = T;
 
-    fn data(&self) -> Arc<RwLock<Option<Self::Data>>> {
-        self.data.clone()
+    async fn data(&self) -> Arc<RwLock<Self::Data>> {
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        while self.data.is_none() {
+            interval.tick().await;
+        }
+
+        match &self.data {
+            Some(data) => data.clone(),
+            None => unreachable!("Data should have arrived first"),
+        }
     }
 
     fn start(self) -> JoinHandle<()> {
         tokio::spawn(async move {
-            let manager = self;
+            let mut manager = self;
             let mut interval = tokio::time::interval(manager.check_interval);
 
             loop {
@@ -151,16 +160,25 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
     }
 }
 
+#[async_trait::async_trait]
 impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods for DataUpdater<LocalFile, T> {
     type Data = T;
 
-    fn data(&self) -> Arc<RwLock<Option<Self::Data>>> {
-        self.data.clone()
+    async fn data(&self) -> Arc<RwLock<Self::Data>> {
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        while self.data.is_none() {
+            interval.tick().await;
+        }
+
+        match &self.data {
+            Some(data) => data.clone(),
+            None => unreachable!("Data should have arrived first"),
+        }
     }
 
     fn start(self) -> JoinHandle<()> {
         tokio::spawn(async move {
-            let manager = self;
+            let mut manager = self;
             let mut interval = tokio::time::interval(manager.check_interval);
 
             loop {
