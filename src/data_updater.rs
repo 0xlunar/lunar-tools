@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use anyhow::format_err;
-use async_trait::async_trait;
 use tokio::fs::File;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
