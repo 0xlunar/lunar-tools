@@ -14,7 +14,7 @@ use wreq::{Client, Response};
 #[cfg(feature = "reqwest")]
 use reqwest::{Client, Response};
 
-pub struct DataUpdater<Mode, T> {
+pub struct DataUpdater<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> {
     mode: Mode,
     check_interval: Duration,
     data: Arc<RwLock<Option<T>>>,
@@ -46,7 +46,7 @@ pub trait DataUpdaterMethods {
 
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
-impl<T> DataUpdater<Network, T> {
+impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Network, T> {
     pub fn new(url: String, client: Client, method: NetworkMethod) -> Self {
         Self {
             mode: Network {
@@ -59,7 +59,7 @@ impl<T> DataUpdater<Network, T> {
         }
     }
 }
-impl<T> DataUpdater<LocalFile, T> {
+impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<LocalFile, T> {
     pub fn new(path: PathBuf) -> Self {
         Self {
             mode: LocalFile(path),
@@ -69,7 +69,7 @@ impl<T> DataUpdater<LocalFile, T> {
     }
 }
 
-impl<Mode, T: Hash> DataUpdater<Mode, T> {
+impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T> {
     async fn update_data_on_change(&self, data: T) {
         let lock = self.data.read().await;
         match &*lock {
