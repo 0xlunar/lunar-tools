@@ -7,14 +7,15 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/0xlunar/lunar-tools"
 
 [features]
-default = ["proxies", "wreq", "hawk", "data_updater", "traits"]
+default = ["proxies", "wreq", "hawk", "data_updater", "traits", "serde"]
 captcha = []
 traits = []
+serde = ["dep:serde", "dep:serde_json"]
 proxies = ["traits"]
 hawk = ["dep:tokio"]
 wreq = ["dep:wreq"]
 reqwest = ["dep:reqwest"]
-data_updater = ["dep:tokio"]
+data_updater = ["dep:tokio", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 itertools = "0.15.0"
@@ -23,9 +24,10 @@ wreq = { version = "0.16.1", features = ["json", "cookies"], optional = true }
 anyhow = "1.0.104"
 log = "0.4.35"
 reqwest = { version = "0.13.5", features = ["json", "cookies"], optional = true }
-serde_json = "1.0.154"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "1.0.154", optional = true }
 async-trait = "0.1.92"
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["sync", "time", "macros", "test-util", "rt-multi-thread"] }
+#serde_json = { version = "1.0.154", optional = true }
