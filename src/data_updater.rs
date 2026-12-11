@@ -152,6 +152,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
     }
 }
 
+#[cfg(any(feature = "wreq", feature = "reqwest"))]
 #[async_trait::async_trait]
 impl<T: DeserializeOwned> ModeMethods<T> for Network {
     async fn try_fetch_data(&self) -> anyhow::Result<T> {

@@ -1,6 +1,6 @@
 [package]
 name = "lunar-tools"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "Various tools used in my own projects"
 license = "AGPL-3.0-only"
@@ -15,7 +15,7 @@ proxies = ["traits"]
 hawk = ["dep:tokio"]
 wreq = ["dep:wreq"]
 reqwest = ["dep:reqwest"]
-data_updater = ["dep:tokio", "dep:serde", "dep:serde_json"]
+data_updater = ["dep:tokio", "dep:serde", "dep:serde_json", "wreq"]
 
 [dependencies]
 itertools = "0.15.0"
