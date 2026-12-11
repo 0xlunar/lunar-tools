@@ -45,15 +45,7 @@ pub enum NetworkMethod {
 }
 
 #[async_trait::async_trait]
-pub trait DataUpdaterMethods {
-    type Data: Hash;
-    async fn initialise_data(&mut self) -> anyhow::Result<()>;
-    fn data(&self) -> anyhow::Result<Arc<RwLock<Self::Data>>>;
-    fn start(self) -> JoinHandle<()>;
-}
-
-#[async_trait::async_trait]
-pub trait ModeMethods<T>: Send + Sync + 'static {
+trait ModeMethods<T>: Send + Sync + 'static {
     async fn try_fetch_data(&self) -> anyhow::Result<T>;
 }
 
