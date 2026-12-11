@@ -114,7 +114,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, S
 }
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Unintialised> {
-    async fn initialise_data(self) -> anyhow::Result<DataUpdater<Mode, T, Initialised>> {
+    pub async fn initialise_data(self) -> anyhow::Result<DataUpdater<Mode, T, Initialised>> {
         if self.data.is_some() {
             return Err(format_err!("Already initialised, use start() function."))
         }
@@ -131,14 +131,14 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Initialised> {
 
-    fn data(&self) -> anyhow::Result<Arc<RwLock<T>>> {
+    pub fn data(&self) -> anyhow::Result<Arc<RwLock<T>>> {
         match &self.data {
             Some(data) => Ok(data.clone()),
             None => Err(format_err!("Data not initialised, use initialise_data() function first.")),
         }
     }
 
-    fn start(self) -> JoinHandle<()> {
+    pub fn start(self) -> JoinHandle<()> {
         tokio::spawn(async move {
             let mut manager = self;
             let mut interval = tokio::time::interval(manager.check_interval);
