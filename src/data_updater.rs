@@ -1,3 +1,5 @@
+
+
 use log::{error, info};
 use serde::de::DeserializeOwned;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -23,7 +25,7 @@ pub struct DataUpdater<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send +
     state: PhantomData<State>,
 }
 
-pub struct Unintialised;
+pub struct Uninitialised;
 pub struct Initialised;
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
@@ -49,7 +51,7 @@ trait ModeMethods<T>: Send + Sync + 'static {
     async fn try_fetch_data(&self) -> anyhow::Result<T>;
 }
 
-impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Unintialised> {
+impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Uninitialised> {
     pub fn new(mode: Mode) -> Self {
         Self {
             mode,
@@ -108,7 +110,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, S
     }
 }
 
-impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Unintialised> {
+impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Uninitialised> {
     pub async fn initialise_data(self) -> anyhow::Result<DataUpdater<Mode, T, Initialised>> {
         let data: T = self.mode.try_fetch_data().await?;
         Ok(DataUpdater {
