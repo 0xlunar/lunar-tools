@@ -54,7 +54,7 @@ pub trait DataUpdaterMethods {
 
 #[async_trait::async_trait]
 pub trait ModeMethods<T>: Send + Sync + 'static {
-    async fn fetch_data(&self) -> anyhow::Result<T>;
+    async fn try_fetch_data(&self) -> anyhow::Result<T>;
 }
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Unintialised> {
@@ -115,11 +115,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, S
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Unintialised> {
     pub async fn initialise_data(self) -> anyhow::Result<DataUpdater<Mode, T, Initialised>> {
-        if self.data.is_some() {
-            return Err(format_err!("Already initialised, use start() function."))
-        }
-
-        let data: T = self.mode.fetch_data().await?;
+        let data: T = self.mode.try_fetch_data().await?;
         Ok(DataUpdater {
             mode: self.mode,
             check_interval: self.check_interval,
@@ -131,10 +127,10 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Initialised> {
 
-    pub fn data(&self) -> anyhow::Result<Arc<RwLock<T>>> {
+    pub fn data(&self) -> Arc<RwLock<T>> {
         match &self.data {
-            Some(data) => Ok(data.clone()),
-            None => Err(format_err!("Data not initialised, use initialise_data() function first.")),
+            Some(data) => data.clone(),
+            None => unreachable!("State is initialised"),
         }
     }
 
@@ -145,7 +141,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
 
             loop {
                 interval.tick().await;
-                let data: T = match manager.mode.fetch_data().await {
+                let data: T = match manager.mode.try_fetch_data().await {
                     Ok(d) => d,
                     Err(err) => {
                         error!("{err}");
@@ -161,7 +157,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
 
 #[async_trait::async_trait]
 impl<T: DeserializeOwned> ModeMethods<T> for Network {
-    async fn fetch_data(&self) -> anyhow::Result<T> {
+    async fn try_fetch_data(&self) -> anyhow::Result<T> {
         let response = self.send_request().await?;
 
         if !response.status().is_success() {
@@ -176,7 +172,7 @@ impl<T: DeserializeOwned> ModeMethods<T> for Network {
 
 #[async_trait::async_trait]
 impl<T: DeserializeOwned> ModeMethods<T> for LocalFile {
-    async fn fetch_data(&self) -> anyhow::Result<T> {
+    async fn try_fetch_data(&self) -> anyhow::Result<T> {
         let file = self.get_file().await?;
         let buf = BufReader::new(file.into_std().await);
         serde_json::from_reader(buf).map_err(|err| err.into())
