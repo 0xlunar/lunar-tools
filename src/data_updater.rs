@@ -86,18 +86,21 @@ impl LocalFile {
 }
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, State> DataUpdater<Mode, T, State> {
+    fn hash(data: &T) -> u64 {
+        let mut hasher = DefaultHasher::default();
+        data.hash(&mut hasher);
+        hasher.finish()
+    }
+
     async fn update_data_on_change(&mut self, data: T) {
         match &self.data {
             Some(current) => {
-                let lock = current.read().await;
-                let mut hasher = DefaultHasher::default();
-                lock.hash(&mut hasher);
-                let existing_hash = hasher.finish();
-                drop(lock);
+                let existing_hash = {
+                    let lock = current.read().await;
+                    Self::hash(&lock)
+                };
 
-                let mut hasher = DefaultHasher::default();
-                data.hash(&mut hasher);
-                let new_hash = hasher.finish();
+                let new_hash = Self::hash(&data);
 
                 if existing_hash != new_hash {
                     let mut lock = current.write().await;
