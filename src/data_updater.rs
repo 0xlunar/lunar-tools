@@ -25,8 +25,8 @@ pub struct DataUpdater<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send +
     state: PhantomData<State>,
 }
 
-pub struct Uninitialised;
-pub struct Initialised;
+struct Uninitialised;
+struct Initialised;
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
 pub struct Network {
