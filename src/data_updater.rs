@@ -2,6 +2,7 @@ use log::{error, info};
 use serde::de::DeserializeOwned;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::BufReader;
+use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,11 +16,15 @@ use wreq::{Client, Response};
 #[cfg(feature = "reqwest")]
 use reqwest::{Client, Response};
 
-pub struct DataUpdater<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> {
+pub struct DataUpdater<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, State> {
     mode: Mode,
     check_interval: Duration,
     data: Option<Arc<RwLock<T>>>,
+    state: PhantomData<State>,
 }
+
+pub struct Unintialised;
+pub struct Initialised;
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
 pub struct Network {
@@ -47,12 +52,18 @@ pub trait DataUpdaterMethods {
     fn start(self) -> JoinHandle<()>;
 }
 
-impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T> {
+#[async_trait::async_trait]
+pub trait ModeMethods<T>: Send + Sync + 'static {
+    async fn fetch_data(&self) -> anyhow::Result<T>;
+}
+
+impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Unintialised> {
     pub fn new(mode: Mode) -> Self {
         Self {
             mode,
             check_interval: Duration::from_mins(1),
             data: None,
+            state: PhantomData
         }
     }
 }
@@ -74,31 +85,7 @@ impl LocalFile {
     }
 }
 
-// #[cfg(any(feature = "wreq", feature = "reqwest"))]
-// impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Network, T> {
-//     pub fn new(url: String, client: Client, method: NetworkMethod) -> Self {
-//         Self {
-//             mode: Network {
-//                 url,
-//                 client,
-//                 method,
-//             },
-//             check_interval: Duration::from_mins(1),
-//             data: None,
-//         }
-//     }
-// }
-// impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<LocalFile, T> {
-//     pub fn new(path: PathBuf) -> Self {
-//         Self {
-//             mode: LocalFile(path),
-//             check_interval: Duration::from_mins(1),
-//             data: None,
-//         }
-//     }
-// }
-
-impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T> {
+impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, State> DataUpdater<Mode, T, State> {
     async fn update_data_on_change(&mut self, data: T) {
         match &self.data {
             Some(current) => {
@@ -126,24 +113,25 @@ impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode,
     }
 }
 
-#[cfg(any(feature = "wreq", feature = "reqwest"))]
-#[async_trait::async_trait]
-impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
-    for DataUpdater<Network, T>
-{
-    type Data = T;
-
-    async fn initialise_data(&mut self) -> anyhow::Result<()> {
+impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Unintialised> {
+    async fn initialise_data(self) -> anyhow::Result<DataUpdater<Mode, T, Initialised>> {
         if self.data.is_some() {
             return Err(format_err!("Already initialised, use start() function."))
         }
 
-        let data = self.mode.fetch_data().await?;
-        self.data = Some(Arc::new(RwLock::new(data)));
-        Ok(())
+        let data: T = self.mode.fetch_data().await?;
+        Ok(DataUpdater {
+            mode: self.mode,
+            check_interval: self.check_interval,
+            data: Some(Arc::new(RwLock::new(data))),
+            state: PhantomData,
+        })
     }
+}
 
-    fn data(&self) -> anyhow::Result<Arc<RwLock<Self::Data>>> {
+impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Initialised> {
+
+    fn data(&self) -> anyhow::Result<Arc<RwLock<T>>> {
         match &self.data {
             Some(data) => Ok(data.clone()),
             None => Err(format_err!("Data not initialised, use initialise_data() function first.")),
@@ -157,7 +145,7 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
 
             loop {
                 interval.tick().await;
-                let data: Self::Data = match manager.mode.fetch_data().await {
+                let data: T = match manager.mode.fetch_data().await {
                     Ok(d) => d,
                     Err(err) => {
                         error!("{err}");
@@ -172,57 +160,28 @@ impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods
 }
 
 #[async_trait::async_trait]
-impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdaterMethods for DataUpdater<LocalFile, T> {
-    type Data = T;
+impl<T: DeserializeOwned> ModeMethods<T> for Network {
+    async fn fetch_data(&self) -> anyhow::Result<T> {
+        let response = self.send_request().await?;
 
-    async fn initialise_data(&mut self) -> anyhow::Result<()> {
-        if self.data.is_some() {
-            return Err(format_err!("Already initialised, use start() function."))
+        if !response.status().is_success() {
+            return Err(format_err!("Unsuccessful request: {}", response.status()));
         }
 
-        let data = self.mode.fetch_data().await?;
-        self.data = Some(Arc::new(RwLock::new(data)));
-        Ok(())
-    }
+        let data = response.bytes().await?;
 
-    fn data(&self) -> anyhow::Result<Arc<RwLock<Self::Data>>> {
-        match &self.data {
-            Some(data) => Ok(data.clone()),
-            None => Err(format_err!("Data not initialised, use initialise_data() function first.")),
-        }
-    }
-
-    fn start(self) -> JoinHandle<()> {
-        tokio::spawn(async move {
-            let mut manager = self;
-            let mut interval = tokio::time::interval(manager.check_interval);
-
-            loop {
-                interval.tick().await;
-
-                let file = match manager.mode.get_file().await {
-                    Ok(f) => f,
-                    Err(err) => {
-                        error!("{err}");
-                        continue;
-                    }
-                };
-
-                let buf = BufReader::new(file.into_std().await);
-                let data: Self::Data = match serde_json::from_reader(buf) {
-                    Ok(d) => d,
-                    Err(err) => {
-                        error!("{err}");
-                        continue;
-                    }
-                };
-
-                manager.update_data_on_change(data).await;
-            }
-        })
+        serde_json::from_slice(&data).map_err(|err| err.into())
     }
 }
 
+#[async_trait::async_trait]
+impl<T: DeserializeOwned> ModeMethods<T> for LocalFile {
+    async fn fetch_data(&self) -> anyhow::Result<T> {
+        let file = self.get_file().await?;
+        let buf = BufReader::new(file.into_std().await);
+        serde_json::from_reader(buf).map_err(|err| err.into())
+    }
+}
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
 impl Network {
@@ -237,27 +196,11 @@ impl Network {
         .map_err(|err| err.into())
     }
 
-    async fn fetch_data<T: DeserializeOwned>(&self) -> anyhow::Result<T> {
-        let response = self.send_request().await?;
 
-        if !response.status().is_success() {
-            return Err(format_err!("Unsuccessful request: {}", response.status()));
-        }
-
-        let data = response.bytes().await?;
-
-        serde_json::from_slice(&data).map_err(|err| err.into())
-    }
 }
 
 impl LocalFile {
     async fn get_file(&self) -> anyhow::Result<File> {
         File::open(self.0.as_path()).await.map_err(|err| err.into())
-    }
-
-    async fn fetch_data<T: DeserializeOwned>(&self) -> anyhow::Result<T> {
-        let file = self.get_file().await?;
-        let buf = BufReader::new(file.into_std().await);
-        serde_json::from_reader(buf).map_err(|err| err.into())
     }
 }
