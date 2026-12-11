@@ -47,30 +47,56 @@ pub trait DataUpdaterMethods {
     fn start(self) -> JoinHandle<()>;
 }
 
+impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T> {
+    pub fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            check_interval: Duration::from_mins(1),
+            data: None,
+        }
+    }
+}
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
-impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Network, T> {
-    pub fn new(url: String, client: Client, method: NetworkMethod) -> Self {
+impl Network {
+    pub fn new(client: Client, url: String, method: NetworkMethod) -> Self {
         Self {
-            mode: Network {
-                url,
-                client,
-                method,
-            },
-            check_interval: Duration::from_mins(1),
-            data: None,
+            url,
+            client,
+            method,
         }
     }
 }
-impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<LocalFile, T> {
+
+impl LocalFile {
     pub fn new(path: PathBuf) -> Self {
-        Self {
-            mode: LocalFile(path),
-            check_interval: Duration::from_mins(1),
-            data: None,
-        }
+        Self(path)
     }
 }
+
+// #[cfg(any(feature = "wreq", feature = "reqwest"))]
+// impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Network, T> {
+//     pub fn new(url: String, client: Client, method: NetworkMethod) -> Self {
+//         Self {
+//             mode: Network {
+//                 url,
+//                 client,
+//                 method,
+//             },
+//             check_interval: Duration::from_mins(1),
+//             data: None,
+//         }
+//     }
+// }
+// impl<T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<LocalFile, T> {
+//     pub fn new(path: PathBuf) -> Self {
+//         Self {
+//             mode: LocalFile(path),
+//             check_interval: Duration::from_mins(1),
+//             data: None,
+//         }
+//     }
+// }
 
 impl<Mode, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T> {
     async fn update_data_on_change(&mut self, data: T) {
