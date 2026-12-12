@@ -66,6 +66,7 @@ impl<'de> Deserialize<'de> for Proxy {
     }
 }
 
+#[cfg(feature = "proxies")]
 impl Serialize for Proxy {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
