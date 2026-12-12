@@ -7,6 +7,26 @@ use std::time::Duration;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 
+/// Hawk task management system
+///
+/// Create and Delete tasks based on the input tasks
+///
+/// **Usage:**
+/// ```
+/// use tokio::sync::RwLock;
+/// use std::sync::Arc;
+/// use lunar_tools::hawk::{Hawk, HawkSettings};
+///
+/// let data = Arc::new(RwLock::new(vec![1u32]));
+/// let hawk = Hawk::new(HawkSettings::default(), data.clone(), |num| {
+///     tokio::spawn(async move { let a = num; Ok(()) })
+/// });
+/// let handle = hawk.start();
+///
+/// /* Main Process Code here */
+///
+/// let _ = handle.await;
+/// ```
 pub struct Hawk<T, F>
 where
     F: Fn(T) -> JoinHandle<anyhow::Result<()>>,
@@ -16,6 +36,9 @@ where
     create_task: F,
 }
 
+/// Configurables for Hawk
+///
+/// `check_interval` is how often hawk will run its loop
 pub struct HawkSettings {
     pub check_interval: Duration,
 }
@@ -33,6 +56,10 @@ impl<
     F: Fn(T) -> JoinHandle<anyhow::Result<()>> + Send + Sync + 'static,
 > Hawk<T, F>
 {
+    /// Create a new Hawk process
+    ///
+    /// `create_task` is how new tasks are instantiated.
+    /// `tasks` are checked every interval for creation or if no longer available, destroyed.
     pub fn new(settings: HawkSettings, tasks: Arc<RwLock<Vec<T>>>, create_task: F) -> Self {
         Self {
             settings,
@@ -41,6 +68,11 @@ impl<
         }
     }
 
+    /// Start Hawk and begin processing tasks
+    ///
+    /// Creation is upon any new items found in tasks
+    ///
+    /// Deletion is when the item is no longer in tasks
     pub fn start(self) -> JoinHandle<()> {
         tokio::spawn(async move {
             let hawk = self;

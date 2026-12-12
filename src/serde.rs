@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(feature = "proxies")]
 use crate::proxies::{Proxy, ProxyError};
 
+/// Fetch first element in an array and discard remainder when deserialising.
 pub fn first_element<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,

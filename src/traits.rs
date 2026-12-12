@@ -3,6 +3,9 @@ pub trait SplitAtNth {
 }
 
 impl SplitAtNth for &str {
+    /// Split a &str at the nth delimiter
+    ///
+    /// *ie* `"banana"` with `'a'` as the delimiter and `2` as the nth, will return `Some(("ban", "na"))`
     fn split_at_nth(&self, delimiter: char, nth: usize) -> Option<(&str, &str)> {
         let mut count = 0;
         for (i, c) in self.char_indices() {

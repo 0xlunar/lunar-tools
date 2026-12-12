@@ -18,6 +18,29 @@ use wreq::{Client, Response};
 #[cfg(feature = "reqwest")]
 use reqwest::{Client, Response};
 
+/// Data Updater
+///
+/// Update data for a RwLock based on changes found when requesting new data
+///
+/// Supports Local files and Network calls
+///
+/// **Usage:**
+/// ```
+/// use lunar_tools::data_updater::{DataUpdater, Network, NetworkMethod};
+///
+/// // reqwest and wreq are both supported clients
+/// let mode = Network::new(wreq::Client::new(), "https://example.com/".to_string(), NetworkMethod::GET);
+/// let updater = DataUpdater::new(mode);
+///
+/// let updater = updater.initialise_data().await?;
+///
+/// let data = updater.data(); // Types will infer once data is used
+/// let handle = updater.start();
+///
+/// /* Main Process Code here */
+///
+/// let _ = handle.await;
+/// ```
 pub struct DataUpdater<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, State> {
     mode: Mode,
     check_interval: Duration,
@@ -29,15 +52,18 @@ pub struct Uninitialised;
 pub struct Initialised;
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
+/// Network call for DataUpdater
 pub struct Network {
     url: String,
     client: Client,
     method: NetworkMethod,
 }
 
+/// Local file to read for DataUpdater
 pub struct LocalFile(PathBuf);
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
+/// Network methods for making a Network call
 pub enum NetworkMethod {
     GET,
     POST,
@@ -52,6 +78,8 @@ trait ModeMethods<T>: Send + Sync + 'static {
 }
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Uninitialised> {
+
+    /// Create a DataUpdater process
     pub fn new(mode: Mode) -> Self {
         Self {
             mode,
@@ -64,6 +92,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
 
 #[cfg(any(feature = "wreq", feature = "reqwest"))]
 impl Network {
+    /// Create a network call
     pub fn new(client: Client, url: String, method: NetworkMethod) -> Self {
         Self {
             url,
@@ -74,6 +103,7 @@ impl Network {
 }
 
 impl LocalFile {
+    /// Create a local file
     pub fn new(path: PathBuf) -> Self {
         Self(path)
     }
@@ -111,6 +141,10 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static, S
 }
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Uninitialised> {
+
+    /// Initialise DataUpdater with base data
+    ///
+    /// Confirms mode used works, provides guarantee to call unwrap on data
     pub async fn initialise_data(self) -> anyhow::Result<DataUpdater<Mode, T, Initialised>> {
         let data: T = self.mode.try_fetch_data().await?;
         Ok(DataUpdater {
@@ -124,6 +158,9 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
 
 impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> DataUpdater<Mode, T, Initialised> {
 
+    /// Current data provided from mode call
+    ///
+    /// Recommended to call before starting process, so that data can be shared around.
     pub fn data(&self) -> Arc<RwLock<T>> {
         match &self.data {
             Some(data) => data.clone(),
@@ -131,6 +168,7 @@ impl<Mode: ModeMethods<T>, T: DeserializeOwned + Hash + Send + Sync + 'static> D
         }
     }
 
+    /// Starts long-lived process
     pub fn start(self) -> JoinHandle<()> {
         tokio::spawn(async move {
             let mut manager = self;
