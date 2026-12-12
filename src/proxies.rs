@@ -1,9 +1,3 @@
-// Load file
-// Convert to lines
-// Convert line to proxy format
-// Convert proxy format to desired proxy
-
-use crate::proxies::ProxyError::{FileReadError, ProxyConversionError};
 use crate::traits::SplitAtNth;
 use itertools::{Either, Itertools};
 use std::fmt::{Display, Formatter};
@@ -33,6 +27,22 @@ pub enum ProxyError {
     InvalidProxy(Arc<str>),
     ProxyConversionError(Arc<str>),
 }
+
+impl Display for ProxyError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ProxyError::FileReadError(err) =>
+                f.write_str(err),
+            ProxyError::InvalidProxy(err) =>
+                f.write_str(err),
+            ProxyError::ProxyConversionError(err) =>
+                f.write_str(err),
+        }
+    }
+}
+
+impl core::error::Error for ProxyError {}
+
 
 impl Display for Proxy {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
@@ -64,72 +74,74 @@ impl From<Proxy> for wreq::Proxy {
     }
 }
 
-pub fn load_proxies(file_name: &str) -> Result<Vec<Proxy>, Vec<ProxyError>> {
-    let file = load_file(file_name).map_err(|e| vec![e])?;
-    let lines = split_lines(file).map_err(|e| vec![e])?;
-    let (proxies, errors): (Vec<Proxy>, Vec<ProxyError>) =
-        lines
-            .into_iter()
-            .partition_map(|line| match parse_line(&line) {
-                Ok(proxy) => Either::Left(proxy),
-                Err(err) => Either::Right(err),
-            });
+impl Proxy {
+    pub fn from_file(file_name: &str) -> Result<Vec<Proxy>, Vec<ProxyError>> {
+        let file = Proxy::load_file(file_name).map_err(|e| vec![e])?;
+        let lines = Proxy::split_lines(file).map_err(|e| vec![e])?;
+        let (proxies, errors): (Vec<Proxy>, Vec<ProxyError>) =
+            lines
+                .into_iter()
+                .partition_map(|line| match Proxy::parse_line(&line) {
+                    Ok(proxy) => Either::Left(proxy),
+                    Err(err) => Either::Right(err),
+                });
 
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-
-    Ok(proxies)
-}
-
-fn load_file(file_name: &str) -> Result<File, ProxyError> {
-    File::open(file_name).map_err(|err| {
-        let err = err.to_string();
-        FileReadError(err.into())
-    })
-}
-
-fn split_lines(file: File) -> Result<Vec<String>, ProxyError> {
-    let buffer = BufReader::new(file);
-    Ok(buffer.lines().map_while(Result::ok).collect())
-}
-
-fn parse_line(line: &str) -> Result<Proxy, ProxyError> {
-    let host = line.into();
-
-    let removed_host = match line.split_once("://") {
-        Some((_, remaining)) => remaining,
-        None => line,
-    };
-
-    match removed_host.split_once("@") {
-        Some((left, right)) => from_split_format(host, left, right),
-        None => match removed_host.split_at_nth(':', 2) {
-            Some((ip_port, user_pass)) => from_split_format(host, user_pass, ip_port),
-            None => from_split_format(host, "", removed_host),
-        },
-    }
-}
-
-fn from_split_format(host: ProxyHost, user_pass: &str, ip_port: &str) -> Result<Proxy, ProxyError> {
-    let (user, pass) = user_pass
-        .split_once(":")
-        .map_or_else(|| (None, None), |(l, r)| (Some(l), Some(r)));
-    let (ip, port) = match ip_port.split_once(":") {
-        Some((ip, port)) => (ip, port),
-        None => {
-            let msg = format!("ip:port format invalid, recv: {ip_port}");
-            return Err(ProxyConversionError(msg.into()));
+        if !errors.is_empty() {
+            return Err(errors);
         }
-    };
 
-    Ok(Proxy {
-        host,
-        ip: ip.into(),
-        port: port.into(),
-        username: user.map(|u| u.into()),
-        password: pass.map(|p| p.into()),
-    })
+        Ok(proxies)
+    }
+
+    fn load_file(file_name: &str) -> Result<File, ProxyError> {
+        File::open(file_name).map_err(|err| {
+            let err = err.to_string();
+            ProxyError::FileReadError(err.into())
+        })
+    }
+
+    fn split_lines(file: File) -> Result<Vec<String>, ProxyError> {
+        let buffer = BufReader::new(file);
+        Ok(buffer.lines().map_while(Result::ok).collect())
+    }
+
+    pub(crate) fn parse_line(line: &str) -> Result<Proxy, ProxyError> {
+        let host = line.into();
+
+        let removed_host = match line.split_once("://") {
+            Some((_, remaining)) => remaining,
+            None => line,
+        };
+
+        match removed_host.split_once("@") {
+            Some((left, right)) => Proxy::from_split_format(host, left, right),
+            None => match removed_host.split_at_nth(':', 2) {
+                Some((ip_port, user_pass)) => Proxy::from_split_format(host, user_pass, ip_port),
+                None => Proxy::from_split_format(host, "", removed_host),
+            },
+        }
+    }
+
+    fn from_split_format(host: ProxyHost, user_pass: &str, ip_port: &str) -> Result<Proxy, ProxyError> {
+        let (user, pass) = user_pass
+            .split_once(":")
+            .map_or_else(|| (None, None), |(l, r)| (Some(l), Some(r)));
+        let (ip, port) = match ip_port.split_once(":") {
+            Some((ip, port)) => (ip, port),
+            None => {
+                let msg = format!("ip:port format invalid, recv: {ip_port}");
+                return Err(ProxyError::ProxyConversionError(msg.into()));
+            }
+        };
+
+        Ok(Proxy {
+            host,
+            ip: ip.into(),
+            port: port.into(),
+            username: user.map(|u| u.into()),
+            password: pass.map(|p| p.into()),
+        })
+    }
 }
 
 impl From<&str> for ProxyHost {
@@ -146,11 +158,11 @@ impl From<&str> for ProxyHost {
 
 #[cfg(test)]
 mod test {
-    use crate::proxies::{Proxy, ProxyHost, load_file};
+    use crate::proxies::{Proxy, ProxyHost};
 
     #[test]
     fn load_proxies() {
-        let proxies = crate::proxies::load_proxies("tests/proxies.txt").unwrap();
+        let proxies = crate::proxies::Proxy::from_file("tests/proxies.txt").unwrap();
         assert_eq!(proxies.len(), 5);
 
         assert_eq!(
@@ -197,7 +209,7 @@ mod test {
 
     #[test]
     fn load_invalid_file() {
-        assert!(load_file("not_real.txt").is_err())
+        assert!(Proxy::load_file("not_real.txt").is_err())
     }
 
     #[test]

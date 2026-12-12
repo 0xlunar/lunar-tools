@@ -1,7 +1,9 @@
-use std::fmt::Formatter;
+use std::fmt::{Display, Formatter};
 use std::marker::PhantomData;
-use serde::de::{SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::de::{Error, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+#[cfg(feature = "proxies")]
+use crate::proxies::{Proxy, ProxyError};
 
 pub fn first_element<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -29,6 +31,60 @@ where
     }
 
     deserializer.deserialize_seq(FirstElementVisitor { _data: Default::default() })
+}
+
+#[cfg(feature = "proxies")]
+impl<'de> Deserialize<'de> for Proxy {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>
+    {
+        struct ProxyVisitor;
+        impl<'de> Visitor<'de> for ProxyVisitor {
+            type Value = Proxy;
+
+            fn expecting(&self, formatter: &mut Formatter) -> std::fmt::Result {
+                formatter.write_str("expected string with proxy formatting")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: Error,
+            {
+                Proxy::parse_line(v).map_err(|err| E::custom(err))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
+            where
+                E: Error,
+            {
+                self.visit_str(&v)
+            }
+        }
+
+        deserializer.deserialize_str(ProxyVisitor)
+    }
+}
+
+impl Serialize for Proxy {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer
+    {
+        let data = self.to_string();
+        serializer.serialize_str(&data)
+    }
+}
+
+#[cfg(feature = "proxies")]
+impl serde::de::Error for ProxyError {
+    fn custom<T>(msg: T) -> Self
+    where
+        T: Display
+    {
+        let msg = msg.to_string();
+        ProxyError::ProxyConversionError(msg.into())
+    }
 }
 
 #[cfg(test)]
